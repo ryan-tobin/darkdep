@@ -49,3 +49,24 @@ sources:
     release: "UniProt Reference Proteome UP000005640 (Homo sapiens)"
     license: "CC BY 4.0"
     sha256: null
+  
+  depmap_expression:
+    filename: "OmicsExpressionProteinCodingGenesTPMLogp1.csv"
+    url: "https://ndownloader.figshare.com/files/51065489"
+    release: "DepMap 24Q4 Public (Figshare+ 27993248)"
+    license: "CC BY 4.0"
+    sha256: null
+
+  string_protein_info:
+    filename: "9606.protein.info.v12.0.txt.gz"
+    url: "https://stringdb-downloads.org/download/protein.info.v12.0/9606.protein.info.v12.0.txt.gz"
+    release: "STRING v12.0 (Homo sapiens)"
+    license: "CC BY 4.0"
+    sha256: null
+
+  string_protein_links:
+    filename: "9606.protein.links.v12.0.txt.gz"
+    url: "https://stringdb-downloads.org/download/protein.links.v12.0/9606.protein.links.v12.0.txt.gz"
+    release: "STRING v12.0 (Homo sapiens)"
+    license: "CC BY 4.0"
+    sha256: null

@@ -21,6 +21,14 @@ from darkdep.data.sequences import (
     match_canonical_sequences,
     write_hgnc_fasta,
 )
+from darkdep.features.baselines import build_string_ppi_features
+from darkdep.features.context import (
+    compute_lineage_mean_expression,
+    compute_paralog_buffering_features,
+    load_depmap_expression_by_hgnc,
+    summarize_gene_expression,
+)
+from darkdep.features.paralogs import compute_nearest_paralogs_from_embeddings
 from darkdep.features.plm import DEFAULT_ESM2_MODEL, extract_esm2_embeddings
 
 app = typer.Typer(help="darkdep: Dark-proteome cancer gene dependency modeling & benchmarking.")
@@ -167,6 +175,92 @@ def embed_esm2(
         batch_size=batch_size,
     )
     console.print(f"Saved ESM-2 embeddings to [green]{tensors_path}[/green] & {index_path}")
+
+
+@app.command("build-features")
+def build_features(
+    raw_dir: Annotated[Path, typer.Option(help="Directory with raw downloaded files.")] = Path(
+        "data/raw"
+    ),
+    processed_dir: Annotated[
+        Path, typer.Option(help="Directory with canonical_genes.parquet and MMseqs2 outputs.")
+    ] = Path("data/processed"),
+    embeddings_dir: Annotated[
+        Path, typer.Option(help="Directory with cached ESM-2 safetensors.")
+    ] = Path("data/embeddings"),
+    config: Annotated[Path, typer.Option(help="Experiment config YAML.")] = Path(
+        "configs/experiment_default.yaml"
+    ),
+) -> None:
+    """Build expression, ESM-2 vs. MMseqs2 paralog-buffering, and STRING baseline features."""
+    from safetensors.numpy import load_file
+
+    cfg = load_experiment_config(config)
+    hgnc_df = load_hgnc_protein_coding(raw_dir / "hgnc_complete_set.txt")
+    mapper = CanonicalGeneMapper(hgnc_df)
+    genes_df = pd.read_parquet(processed_dir / "canonical_genes.parquet")
+    model_df = pd.read_csv(raw_dir / "Model.csv")
+
+    # 1. DepMap expression summaries + per-lineage expression matrix
+    expr_df = load_depmap_expression_by_hgnc(
+        raw_dir / "OmicsExpressionProteinCodingGenesTPMLogp1.csv", mapper
+    )
+    expr_stats = summarize_gene_expression(expr_df)
+    lin_expr = compute_lineage_mean_expression(
+        expr_df, model_df, min_lineage_lines=cfg.depmap.min_lineage_cell_lines
+    )
+    lin_expr.to_parquet(processed_dir / "lineage_expression.parquet")
+
+    # 2. ESM-2 nearest paralogs + paralog-buffering features
+    esm_idx = pd.read_parquet(embeddings_dir / "esm2_650m_index.parquet")
+    esm_mean = load_file(str(embeddings_dir / "esm2_650m.safetensors"))["mean"]
+    esm_paralogs = compute_nearest_paralogs_from_embeddings(
+        esm_idx["hgnc_id"].astype(str).tolist(), esm_mean, top_k=3
+    )
+    esm_paralogs.to_parquet(processed_dir / "esm2_nearest_paralogs.parquet", index=False)
+    esm_buf = compute_paralog_buffering_features(
+        expr_df, esm_paralogs, prefix="esm", sim_col="cosine_similarity"
+    )
+
+    # 3. MMseqs2 sequence-paralog baseline buffering features
+    mmseqs_cols = [
+        "gene_id",
+        "paralog_gene_id",
+        "pident",
+        "alnlen",
+        "qcov",
+        "tcov",
+        "evalue",
+        "bits",
+    ]
+    seq_paralogs = pd.read_csv(
+        processed_dir / "mmseqs_paralogs.tsv", sep="\t", header=None, names=mmseqs_cols
+    ).sort_values(["gene_id", "bits"], ascending=[True, False])
+    seq_buf = compute_paralog_buffering_features(
+        expr_df, seq_paralogs, prefix="seq", sim_col="pident"
+    )
+
+    # 4. STRING v12.0 PPI degree & spectral SVD baseline
+    string_deg, string_svd = build_string_ppi_features(
+        raw_dir / "9606.protein.info.v12.0.txt.gz",
+        raw_dir / "9606.protein.links.v12.0.txt.gz",
+        genes_df["hgnc_id"].astype(str).tolist(),
+        mapper,
+        seed=cfg.seed,
+    )
+    string_svd.to_parquet(processed_dir / "string_svd.parquet", index=False)
+
+    # Merge into unified gene feature table
+    feat_df = (
+        genes_df[["hgnc_id", "symbol", "tdl", "dependency_class", "passes_coverage_qc"]]
+        .merge(expr_stats, on="hgnc_id", how="left")
+        .merge(esm_buf, on="hgnc_id", how="left")
+        .merge(seq_buf, on="hgnc_id", how="left")
+        .merge(string_deg, on="hgnc_id", how="left")
+    )
+    out_path = processed_dir / "gene_features.parquet"
+    feat_df.to_parquet(out_path, index=False)
+    console.print(f"Built unified features for [green]{len(feat_df):,}[/green] genes -> {out_path}")
 
 
 if __name__ == "__main__":
