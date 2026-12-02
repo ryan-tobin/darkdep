@@ -1,0 +1,44 @@
+version: "1.0"
+description: "Open-access datasets for darkdep Phase 1 (DepMap 24Q4 Public, Pharos TDLs, HGNC)"
+sources:
+  pharos_tdls:
+    filename: "pharos_tdls.csv"
+    url: "https://ndownloader.figshare.com/files/53133227"
+    release: "Pharos / TCRD Figshare 28633796 (2025-03)"
+    license: "CC BY 4.0"
+    sha256: null
+
+  hgnc_complete_set:
+    filename: "hgnc_complete_set.txt"
+    url: "https://storage.googleapis.com/public-download-files/hgnc/tsv/tsv/hgnc_complete_set.txt"
+    release: "HGNC Complete Set"
+    license: "CC0 1.0"
+    sha256: null
+
+  depmap_crispr_dependency:
+    filename: "CRISPRGeneDependency.csv"
+    url: "https://ndownloader.figshare.com/files/51064631"
+    release: "DepMap 24Q4 Public (Figshare+ 27993248)"
+    license: "CC BY 4.0"
+    sha256: null
+
+  depmap_crispr_effect:
+    filename: "CRISPRGeneEffect.csv"
+    url: "https://ndownloader.figshare.com/files/51064667"
+    release: "DepMap 24Q4 Public (Figshare+ 27993248)"
+    license: "CC BY 4.0"
+    sha256: null
+
+  depmap_common_essentials:
+    filename: "CRISPRInferredCommonEssentials.csv"
+    url: "https://ndownloader.figshare.com/files/51064916"
+    release: "DepMap 24Q4 Public (Figshare+ 27993248)"
+    license: "CC BY 4.0"
+    sha256: null
+
+  depmap_model_metadata:
+    filename: "Model.csv"
+    url: "https://ndownloader.figshare.com/files/51065297"
+    release: "DepMap 24Q4 Public (Figshare+ 27993248)"
+    license: "CC BY 4.0"
+    sha256: null

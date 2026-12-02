@@ -1,0 +1,21 @@
+seed: 42
+depmap:
+  dependency_prob_threshold: 0.5
+  pan_essential_fraction: 0.90
+  selective_min_cell_lines: 10
+  min_valid_cell_lines: 800
+  min_lineage_cell_lines: 10
+  lineage_enriched_min_frac: 0.20
+  lineage_enriched_min_delta_frac: 0.15
+  lineage_enriched_max_delta_eff: -0.15
+splits:
+  homology_identity_threshold: 0.30
+  n_folds: 5
+evaluation:
+  n_bootstrap: 1000
+  ci_alpha: 0.05
+  tdl_order:
+    - Tclin
+    - Tchem
+    - Tbio
+    - Tdark
