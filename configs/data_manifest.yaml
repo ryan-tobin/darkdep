@@ -42,3 +42,10 @@ sources:
     release: "DepMap 24Q4 Public (Figshare+ 27993248)"
     license: "CC BY 4.0"
     sha256: null
+
+  uniprot_human_proteome:
+    filename: "UP000005640_9606.fasta.gz"
+    url: "https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/reference_proteomes/Eukaryota/UP000005640/UP000005640_9606.fasta.gz"
+    release: "UniProt Reference Proteome UP000005640 (Homo sapiens)"
+    license: "CC BY 4.0"
+    sha256: null

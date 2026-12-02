@@ -16,6 +16,12 @@ from darkdep.data.annotations import load_pharos_tdls
 from darkdep.data.depmap import load_common_essential_symbols, summarize_depmap_genes
 from darkdep.data.fetch import fetch_manifest
 from darkdep.data.mapping import CanonicalGeneMapper, load_hgnc_protein_coding
+from darkdep.data.sequences import (
+    load_uniprot_fasta,
+    match_canonical_sequences,
+    write_hgnc_fasta,
+)
+from darkdep.features.plm import DEFAULT_ESM2_MODEL, extract_esm2_embeddings
 
 app = typer.Typer(help="darkdep: Dark-proteome cancer gene dependency modeling & benchmarking.")
 console = Console()
@@ -107,6 +113,60 @@ def build_gene_table(
     console.print(
         f"Wrote {len(canonical):,} canonical protein-coding genes to [green]{out_path}[/green]."
     )
+
+
+@app.command("build-fasta")
+def build_fasta(
+    raw_dir: Annotated[Path, typer.Option(help="Directory with raw UniProt FASTA.")] = Path(
+        "data/raw"
+    ),
+    processed_dir: Annotated[
+        Path, typer.Option(help="Directory containing canonical_genes.parquet")
+    ] = Path("data/processed"),
+) -> None:
+    """Match UniProt human reference proteome 1:1 to canonical HGNC genes and write FASTA."""
+    genes_path = processed_dir / "canonical_genes.parquet"
+    fasta_gz = raw_dir / "UP000005640_9606.fasta.gz"
+
+    genes = pd.read_parquet(genes_path)
+    uniprot_seqs = load_uniprot_fasta(fasta_gz)
+    seq_df = match_canonical_sequences(genes, uniprot_seqs)
+
+    out_fasta = processed_dir / "canonical_proteins.fasta"
+    n_written = write_hgnc_fasta(seq_df, out_fasta)
+
+    meta_path = processed_dir / "canonical_sequences.parquet"
+    seq_df.drop(columns=["sequence"]).to_parquet(meta_path, index=False)
+
+    console.print(
+        f"Matched [green]{n_written:,}[/green] / {len(genes):,} canonical genes "
+        f"-> {out_fasta} & {meta_path}"
+    )
+
+
+@app.command("embed-esm2")
+def embed_esm2(
+    fasta: Annotated[Path, typer.Option(help="Canonical HGNC protein FASTA.")] = Path(
+        "data/processed/canonical_proteins.fasta"
+    ),
+    out_dir: Annotated[Path, typer.Option(help="Output directory for embeddings.")] = Path(
+        "data/embeddings"
+    ),
+    model_id: Annotated[
+        str, typer.Option(help="HuggingFace ESM-2 model identifier.")
+    ] = DEFAULT_ESM2_MODEL,
+    stem: Annotated[str, typer.Option(help="Output filename stem.")] = "esm2_650m",
+    batch_size: Annotated[int, typer.Option(help="Batch size for GPU inference.")] = 8,
+) -> None:
+    """Extract ESM-2 mean & max protein embeddings (run once on a GPU)."""
+    tensors_path, index_path = extract_esm2_embeddings(
+        fasta,
+        out_dir,
+        model_id=model_id,
+        stem=stem,
+        batch_size=batch_size,
+    )
+    console.print(f"Saved ESM-2 embeddings to [green]{tensors_path}[/green] & {index_path}")
 
 
 if __name__ == "__main__":
