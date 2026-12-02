@@ -30,10 +30,10 @@ def load_pharos_tdls(path: Path | str, mapper: CanonicalGeneMapper | None = None
     df["_tdl_rank"] = df["tdl"].map(TDL_RANK).fillna(9)
 
     if mapper is not None:
-        resolved = {
+        resolved = [
             mapper.resolve(symbol=sym, uniprot_id=uni)
-            for sym, uni in zip(df["pharos_symbol"], df["pharos_uniprot"], strict=False)
-        }
+            for sym, uni in zip(df["pharos_symbol"], df["pharos_uniprot"], strict=True)
+        ]
         df["hgnc_id"] = [r[0] for r in resolved]
         df["pharos_match_method"] = [r[1] for r in resolved]
         dedup_key = "hgnc_id"
