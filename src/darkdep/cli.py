@@ -30,6 +30,8 @@ from darkdep.features.context import (
 )
 from darkdep.features.paralogs import compute_nearest_paralogs_from_embeddings
 from darkdep.features.plm import DEFAULT_ESM2_MODEL, extract_esm2_embeddings
+from darkdep.models.tabular import run_homology_benchmark
+from darkdep.splits.homology import load_mmseqs_clusters
 
 app = typer.Typer(help="darkdep: Dark-proteome cancer gene dependency modeling & benchmarking.")
 console = Console()
@@ -261,6 +263,71 @@ def build_features(
     out_path = processed_dir / "gene_features.parquet"
     feat_df.to_parquet(out_path, index=False)
     console.print(f"Built unified features for [green]{len(feat_df):,}[/green] genes -> {out_path}")
+
+
+@app.command("run-benchmark")
+def run_benchmark(
+    processed_dir: Annotated[
+        Path, typer.Option(help="Directory with gene_features.parquet and MMseqs2 clusters.")
+    ] = Path("data/processed"),
+    embeddings_dir: Annotated[
+        Path, typer.Option(help="Directory with cached ESM-2 safetensors.")
+    ] = Path("data/embeddings"),
+    results_dir: Annotated[
+        Path, typer.Option(help="Directory for benchmark metrics and OOF predictions.")
+    ] = Path("results/phase3_benchmark"),
+    clusters_file: Annotated[
+        str, typer.Option(help="MMseqs2 cluster TSV filename inside processed_dir.")
+    ] = "mmseqs_30_cluster.tsv",
+    config: Annotated[Path, typer.Option(help="Experiment config YAML.")] = Path(
+        "configs/experiment_default.yaml"
+    ),
+) -> None:
+    """Run leakage-free 5-fold homology-split Go/No-Go benchmark stratified by Pharos TDL."""
+    from safetensors.numpy import load_file
+
+    cfg = load_experiment_config(config)
+    results_dir.mkdir(parents=True, exist_ok=True)
+
+    feat_df = pd.read_parquet(processed_dir / "gene_features.parquet")
+    svd_df = pd.read_parquet(processed_dir / "string_svd.parquet")
+    clusters_df = load_mmseqs_clusters(processed_dir / clusters_file)
+    esm_idx = pd.read_parquet(embeddings_dir / "esm2_650m_index.parquet")
+    tensors = load_file(str(embeddings_dir / "esm2_650m.safetensors"))
+
+    all_metrics: list[pd.DataFrame] = []
+    for task in ["any_essential", "selective_only"]:
+        metrics_df, oof_df = run_homology_benchmark(
+            feat_df=feat_df,
+            string_svd_df=svd_df,
+            clusters_df=clusters_df,
+            esm_hgnc_ids=esm_idx["hgnc_id"].astype(str).tolist(),
+            esm_mean=tensors["mean"],
+            esm_max=tensors["max"],
+            task=task,
+            n_folds=cfg.splits.n_folds,
+            n_bootstrap=cfg.evaluation.n_bootstrap,
+            seed=cfg.seed,
+        )
+        all_metrics.append(metrics_df)
+        oof_df.to_parquet(results_dir / f"oof_{task}.parquet", index=False)
+
+        pivot = metrics_df.pivot(index="model", columns="tdl", values="auroc")[
+            ["Tclin", "Tchem", "Tbio", "Tdark"]
+        ]
+        table = Table(title=f"AUROC by Pharos TDL — {task} ({clusters_file})")
+        table.add_column("Model")
+        for col in ["Tclin", "Tchem", "Tbio", "Tdark"]:
+            table.add_column(col, justify="right")
+        for model_name, row in pivot.iterrows():
+            table.add_row(str(model_name), *[f"{row[c]:.3f}" for c in pivot.columns])
+        console.print(table)
+
+    combined = pd.concat(all_metrics, ignore_index=True)
+    out_path = results_dir / "benchmark_tdl_metrics.parquet"
+    combined.to_parquet(out_path, index=False)
+    combined.to_csv(results_dir / "benchmark_tdl_metrics.csv", index=False)
+    console.print(f"Saved full metrics + 95% CIs to [green]{out_path}[/green]")
 
 
 if __name__ == "__main__":
