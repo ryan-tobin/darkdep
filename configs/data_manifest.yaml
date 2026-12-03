@@ -70,3 +70,24 @@ sources:
     release: "STRING v12.0 (Homo sapiens)"
     license: "CC BY 4.0"
     sha256: null
+  
+  gnomad_v4_constraint:
+    filename: "gnomad.v4.1.constraint_metrics.tsv"
+    url: "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/constraint/gnomad.v4.1.constraint_metrics.tsv"
+    release: "gnomAD v4.1 Constraint Metrics (807k exomes/genomes)"
+    license: "CC0 1.0"
+    sha256: null
+
+  demeter2_rnai:
+    filename: "D2_combined_gene_dep_scores.csv"
+    url: "https://ndownloader.figshare.com/files/13515395"
+    release: "DEMETER2 Combined RNAi v6 (Figshare 6025238)"
+    license: "CC BY 4.0"
+    sha256: null
+
+  sanger_project_score:
+    filename: "sanger_score_chronos.csv"
+    url: "https://ndownloader.figshare.com/files/27676629"
+    release: "Wellcome Sanger Project Score (KY library, Chronos)"
+    license: "CC BY 4.0"
+    sha256: null

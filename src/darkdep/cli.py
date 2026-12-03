@@ -22,6 +22,12 @@ from darkdep.data.sequences import (
     match_canonical_sequences,
     write_hgnc_fasta,
 )
+from darkdep.evaluation.external import (
+    evaluate_oof_on_external,
+    load_gnomad_constraint,
+    score_unscreened_tdark_genes,
+    summarize_external_screen,
+)
 from darkdep.evaluation.rigor import (
     paired_bootstrap_comparison,
     run_confounder_control,
@@ -497,6 +503,118 @@ def run_rigor_audit(
     cov_df.to_csv(out_dir / "confounder_control_tdark.csv", index=False)
     console.print("\n[bold]Confounder Control on Tdark (log seq_len + expr_mean):[/bold]")
     console.print(cov_df.round(3).to_string(index=False))
+
+@app.command("run-external-validation")
+def run_external_validation(
+    raw_dir: Annotated[
+        Path, typer.Option(help="Directory with raw downloaded external datasets.")
+    ] = Path("data/raw"),
+    processed_dir: Annotated[
+        Path, typer.Option(help="Directory with processed parquet tables.")
+    ] = Path("data/processed"),
+    embeddings_dir: Annotated[
+        Path, typer.Option(help="Directory with cached ESM-2 safetensors.")
+    ] = Path("data/embeddings"),
+    phase3_dir: Annotated[
+        Path, typer.Option(help="Directory with Phase 3 OOF predictions.")
+    ] = Path("results/phase3_benchmark"),
+    out_dir: Annotated[
+        Path, typer.Option(help="Output directory for Phase 5 external validation & triage.")
+    ] = Path("results/phase5_external"),
+) -> None:
+    """Validate OOF predictions on DEMETER2 RNAi & Sanger Score and triage unscreened Tdark genes."""
+    from safetensors.numpy import load_file
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    hgnc_df = load_hgnc_protein_coding(raw_dir / "hgnc_complete_set.txt")
+    mapper = CanonicalGeneMapper(hgnc_df)
+
+    oof_any = pd.read_parquet(phase3_dir / "oof_any_essential.parquet")
+    score_cols = [
+        "score_string_ppi",
+        "score_expr_only",
+        "score_expr_seq_paralog",
+        "score_esm2_only",
+        "score_esm2_expr_paralog",
+    ]
+
+    ext_frames: list[pd.DataFrame] = []
+    # 1. Cross-modality validation: DEMETER2 Combined RNAi
+    d2_path = raw_dir / "D2_combined_gene_dep_scores.csv"
+    if d2_path.exists():
+        d2_sum = summarize_external_screen(d2_path, mapper, genes_in_rows=True)
+        ev_d2 = evaluate_oof_on_external(
+            oof_any, d2_sum, source_name="DEMETER2_RNAi", score_cols=score_cols
+        )
+        ext_frames.append(ev_d2)
+        console.print("\n[bold]External Validation — DEMETER2 RNAi (AUROC by TDL):[/bold]")
+        console.print(
+            ev_d2.pivot(index="model", columns="tdl", values="auroc")[
+                ["Tclin", "Tchem", "Tbio", "Tdark"]
+            ]
+            .round(3)
+            .to_string()
+        )
+
+    # 2. Cross-consortium validation: Wellcome Sanger Project Score (KY library)
+    sanger_path = raw_dir / "sanger_score_chronos.csv"
+    if sanger_path.exists():
+        sanger_sum = summarize_external_screen(sanger_path, mapper, genes_in_rows=False)
+        ev_sanger = evaluate_oof_on_external(
+            oof_any, sanger_sum, source_name="Sanger_ProjectScore", score_cols=score_cols
+        )
+        ext_frames.append(ev_sanger)
+        console.print("\n[bold]External Validation — Sanger Project Score (AUROC by TDL):[/bold]")
+        console.print(
+            ev_sanger.pivot(index="model", columns="tdl", values="auroc")[
+                ["Tclin", "Tchem", "Tbio", "Tdark"]
+            ]
+            .round(3)
+            .to_string()
+        )
+
+    if ext_frames:
+        pd.concat(ext_frames, ignore_index=True).to_csv(
+            out_dir / "external_screen_validation.csv", index=False
+        )
+
+    # 3. Score unscreened Tdark genes + orthogonal gnomAD v4.1 LOEUF evolutionary constraint check
+    gnomad_df = load_gnomad_constraint(raw_dir / "gnomad.v4.1.constraint_metrics.tsv", mapper)
+    feat_df = pd.read_parquet(processed_dir / "gene_features.parquet")
+    canonical_df = pd.read_parquet(processed_dir / "canonical_genes.parquet")
+    esm_paralogs = pd.read_parquet(processed_dir / "esm2_nearest_paralogs.parquet")
+    esm_idx = pd.read_parquet(embeddings_dir / "esm2_650m_index.parquet")
+    tensors = load_file(str(embeddings_dir / "esm2_650m.safetensors"))
+
+    unscreened_df, gnomad_stats = score_unscreened_tdark_genes(
+        feat_df=feat_df,
+        esm_hgnc_ids=esm_idx["hgnc_id"].astype(str).tolist(),
+        esm_mean=tensors["mean"],
+        esm_max=tensors["max"],
+        gnomad_df=gnomad_df,
+        esm_paralogs_df=esm_paralogs,
+        canonical_genes_df=canonical_df,
+    )
+    unscreened_df.to_csv(out_dir / "unscreened_tdark_ranked.csv", index=False)
+    pd.DataFrame([gnomad_stats]).to_csv(out_dir / "unscreened_tdark_gnomad_validation.csv", index=False)
+
+    console.print("\n[bold]Unscreened Tdark Evolutionary Constraint Validation (gnomAD v4.1 LOEUF):[/bold]")
+    for k, v in gnomad_stats.items():
+        console.print(f"  {k}: {v:.4g}")
+
+    console.print("\n[bold]Top 15 Predicted Unscreened Tdark Cancer Dependency Candidates:[/bold]")
+    show_cols = [
+        "symbol",
+        "pred_prob_esm2_expr_paralog",
+        "pred_prob_esm2_only",
+        "loeuf",
+        "pli",
+        "expr_mean",
+        "top_paralog_symbol",
+        "top_paralog_cos_sim",
+        "esm_buffering_vuln_frac",
+    ]
+    console.print(unscreened_df[show_cols].head(15).round(3).to_string(index=False))
 
 if __name__ == "__main__":
     app()
