@@ -44,6 +44,12 @@ from darkdep.features.paralogs import compute_nearest_paralogs_from_embeddings
 from darkdep.features.plm import DEFAULT_ESM2_MODEL, extract_esm2_embeddings
 from darkdep.models.tabular import run_homology_benchmark
 from darkdep.splits.homology import load_mmseqs_clusters
+from darkdep.viz.figures import (
+    make_figure1_streetlight,
+    make_figure2_rigor_and_scaling,
+    make_figure3_lineage_generalization,
+    make_figure4_external_and_unscreened,
+)
 
 app = typer.Typer(help="darkdep: Dark-proteome cancer gene dependency modeling & benchmarking.")
 console = Console()
@@ -615,6 +621,54 @@ def run_external_validation(
         "esm_buffering_vuln_frac",
     ]
     console.print(unscreened_df[show_cols].head(15).round(3).to_string(index=False))
+
+@app.command("make-figures")
+def make_figures(
+    processed_dir: Annotated[
+        Path, typer.Option(help="Directory with processed parquet tables.")
+    ] = Path("data/processed"),
+    results_dir: Annotated[
+        Path, typer.Option(help="Root results directory containing phase3/4/5 outputs.")
+    ] = Path("results"),
+    out_dir: Annotated[
+        Path, typer.Option(help="Output directory for PNG/PDF publication figures.")
+    ] = Path("results/figures"),
+) -> None:
+    """Generate publication-ready Figures 1-4 (300-DPI PNG + PDF) from saved metric tables."""
+    make_figure1_streetlight(
+        canonical_genes_path=processed_dir / "canonical_genes.parquet",
+        phase3_metrics_path=results_dir / "phase3_benchmark/benchmark_tdl_metrics.csv",
+        rigor_boot_path=results_dir / "phase4_rigor/paired_bootstrap_tdark.csv",
+        out_dir=out_dir,
+    )
+    make_figure2_rigor_and_scaling(
+        leakage_path=results_dir / "phase4_rigor/homology_leakage_audit.csv",
+        scaling_path=results_dir / "phase4_sweeps/plm_scaling_650m_vs_3b.csv",
+        confounder_path=results_dir / "phase4_rigor/confounder_control_tdark.csv",
+        out_dir=out_dir,
+    )
+    make_figure3_lineage_generalization(
+        lineage_metrics_path=results_dir / "phase4_lineage/lineage_tdl_metrics.csv",
+        dcs_path=results_dir / "phase4_sweeps/double_cold_start_metrics.csv",
+        llo_path=results_dir / "phase4_sweeps/leave_lineage_out_24fold.csv",
+        out_dir=out_dir,
+    )
+    make_figure4_external_and_unscreened(
+        ext_val_path=results_dir / "phase5_external/external_screen_validation.csv",
+        unscreened_path=results_dir / "phase5_external/unscreened_tdark_ranked.csv",
+        gnomad_val_path=results_dir / "phase5_external/unscreened_tdark_gnomad_validation.csv",
+        out_dir=out_dir,
+    )
+
+    # Also export curated expressed unscreened Tdark Table 2 for the manuscript
+    un = pd.read_csv(results_dir / "phase5_external/unscreened_tdark_ranked.csv")
+    expressed_top = (
+        un[un["expr_mean"] >= 1.0]
+        .sort_values("pred_prob_esm2_expr_paralog", ascending=False)
+        .head(25)
+    )
+    expressed_top.to_csv(out_dir / "table2_top25_expressed_unscreened_tdark.csv", index=False)
+    console.print(f"Generated Figures 1-4 (PNG+PDF) & Table 2 -> [green]{out_dir}[/green]")
 
 if __name__ == "__main__":
     app()
