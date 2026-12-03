@@ -22,6 +22,11 @@ from darkdep.data.sequences import (
     match_canonical_sequences,
     write_hgnc_fasta,
 )
+from darkdep.evaluation.rigor import (
+    paired_bootstrap_comparison,
+    run_confounder_control,
+    run_random_split_audit,
+)
 from darkdep.features.baselines import build_string_ppi_features
 from darkdep.features.context import (
     compute_lineage_mean_expression,
@@ -363,6 +368,135 @@ def build_lineage_panel_cmd(
         f"Wrote [green]{len(panel):,}[/green] (gene x lineage) rows across "
         f"{panel['lineage'].nunique()} lineages -> {out_path}"
     )
+
+@app.command("run-rigor-audit")
+def run_rigor_audit(
+    processed_dir: Annotated[
+        Path, typer.Option(help="Directory with processed parquet tables and MMseqs2 clusters.")
+    ] = Path("data/processed"),
+    embeddings_dir: Annotated[
+        Path, typer.Option(help="Directory with cached ESM-2 safetensors.")
+    ] = Path("data/embeddings"),
+    phase3_dir: Annotated[
+        Path, typer.Option(help="Directory with Phase 3 OOF predictions.")
+    ] = Path("results/phase3_benchmark"),
+    phase4_dir: Annotated[
+        Path, typer.Option(help="Directory with Phase 4 lineage OOF predictions.")
+    ] = Path("results/phase4_lineage"),
+    out_dir: Annotated[
+        Path, typer.Option(help="Output directory for rigor audit tables.")
+    ] = Path("results/phase4_rigor"),
+) -> None:
+    """Run paired bootstrap p-values, random-vs-homology leakage audit, and confounder controls."""
+    from safetensors.numpy import load_file
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    oof_sel = pd.read_parquet(phase3_dir / "oof_selective_only.parquet")
+    oof_lin = pd.read_parquet(phase4_dir / "lineage_oof.parquet")
+    feat_df = pd.read_parquet(processed_dir / "gene_features.parquet")
+    seq_df = pd.read_parquet(processed_dir / "canonical_sequences.parquet")
+
+    # 1. Paired bootstrap tests on Tdark (Phase 3 gene-level & Phase 4 gene-clustered lineage-level)
+    p_rows: list[dict[str, object]] = []
+    tdark_p3 = oof_sel[oof_sel["tdl"] == "Tdark"].reset_index(drop=True)
+    for model_a, model_b in [
+        ("score_esm2_expr_paralog", "score_string_ppi"),
+        ("score_esm2_expr_paralog", "score_expr_only"),
+        ("score_esm2_expr_paralog", "score_expr_seq_paralog"),
+        ("score_esm2_only", "score_string_ppi"),
+    ]:
+        res = paired_bootstrap_comparison(
+            tdark_p3, y_true_col="y_true", score_a_col=model_a, score_b_col=model_b,
+            n_bootstrap=2000
+        )
+        p_rows.append({"scope": "phase3_gene_Tdark", "model_a": model_a, "model_b": model_b, **res})
+
+    tdark_p4 = oof_lin[
+        (oof_lin["tdl"] == "Tdark")
+        & (oof_lin["dependency_class"].isin(["selective", "non_essential"]))
+    ].reset_index(drop=True)
+    for model_a, model_b in [
+        ("prob_esm2_pca_expr_paralog", "prob_string_only"),
+        ("prob_esm2_pca_expr_paralog", "prob_expr_only"),
+        ("prob_esm2_pca_expr_paralog", "prob_string_expr_paralog"),
+    ]:
+        res = paired_bootstrap_comparison(
+            tdark_p4,
+            y_true_col="lineage_is_dependent",
+            score_a_col=model_a,
+            score_b_col=model_b,
+            group_col="hgnc_id",
+            n_bootstrap=1000,
+        )
+        p_rows.append(
+            {"scope": "phase4_lineage_Tdark", "model_a": model_a, "model_b": model_b, **res}
+        )
+
+    p_df = pd.DataFrame(p_rows)
+    p_df.to_csv(out_dir / "paired_bootstrap_tdark.csv", index=False)
+
+    t1 = Table(title="Paired Bootstrap Tests on Tdark (Selective Essentiality)")
+    for col in ["scope", "model_a", "model_b", "delta_auroc", "p_auroc", "delta_auprc", "p_auprc"]:
+        t1.add_column(col)
+    for r in p_df.itertuples(index=False):
+        t1.add_row(
+            str(r.scope),
+            str(r.model_a),
+            str(r.model_b),
+            f"{r.delta_auroc:+.3f} [{r.delta_auroc_ci_lo:+.3f}, {r.delta_auroc_ci_hi:+.3f}]",
+            f"{r.p_auroc:.4g}",
+            f"{r.delta_auprc:+.3f}",
+            f"{r.p_auprc:.4g}",
+        )
+    console.print(t1)
+
+    # 2. Homology-leakage inflation audit (random 5-fold vs 30%-homology 5-fold)
+    svd_df = pd.read_parquet(processed_dir / "string_svd.parquet")
+    clusters_df = load_mmseqs_clusters(processed_dir / "mmseqs_30_cluster.tsv")
+    esm_idx = pd.read_parquet(embeddings_dir / "esm2_650m_index.parquet")
+    tensors = load_file(str(embeddings_dir / "esm2_650m.safetensors"))
+
+    rand_df = run_random_split_audit(
+        feat_df=feat_df,
+        string_svd_df=svd_df,
+        clusters_df=clusters_df,
+        esm_hgnc_ids=esm_idx["hgnc_id"].astype(str).tolist(),
+        esm_mean=tensors["mean"],
+        esm_max=tensors["max"],
+        task="selective_only",
+    )
+    hom_df = pd.read_parquet(phase3_dir / "benchmark_tdl_metrics.parquet")
+    hom_df = hom_df[hom_df["task"] == "selective_only"][["model", "tdl", "auroc"]].rename(
+        columns={"auroc": "auroc_homology30"}
+    )
+    leak_cmp = rand_df[["model", "tdl", "auroc", "pct_test_genes_homolog_leaked"]].rename(
+        columns={"auroc": "auroc_random"}
+    ).merge(hom_df, on=["model", "tdl"], how="inner")
+    leak_cmp["inflation_delta"] = leak_cmp["auroc_random"] - leak_cmp["auroc_homology30"]
+    leak_cmp.to_csv(out_dir / "homology_leakage_audit.csv", index=False)
+
+    console.print(
+        f"\n[bold]Random-split homolog leakage:[/bold] "
+        f"{leak_cmp['pct_test_genes_homolog_leaked'].iloc[0]:.1f}% of test genes \
+          share a >=30% cluster with train!"
+    )
+    console.print(
+        leak_cmp.pivot(index="model", columns="tdl", values="inflation_delta")[
+            ["Tclin", "Tchem", "Tbio", "Tdark"]
+        ]
+        .round(3)
+        .to_string()
+    )
+
+    # 3. Confounder control (protein length + mean expression)
+    cov_rows = []
+    for sc in ["score_esm2_only", "score_esm2_expr_paralog"]:
+        c_res = run_confounder_control(oof_sel, feat_df, seq_df, score_col=sc, tdl_filter="Tdark")
+        cov_rows.append({"model": sc, **c_res})
+    cov_df = pd.DataFrame(cov_rows)
+    cov_df.to_csv(out_dir / "confounder_control_tdark.csv", index=False)
+    console.print("\n[bold]Confounder Control on Tdark (log seq_len + expr_mean):[/bold]")
+    console.print(cov_df.round(3).to_string(index=False))
 
 if __name__ == "__main__":
     app()
