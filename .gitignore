@@ -9,6 +9,7 @@ build/
 .ruff_cache/
 .mypy_cache/
 .coverage
+*.lock
 
 # Data & large artifacts (tracked via SHA-256 manifests, not git)
 data/raw/

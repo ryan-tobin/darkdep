@@ -15,6 +15,7 @@ from darkdep.config import load_experiment_config, load_manifest
 from darkdep.data.annotations import load_pharos_tdls
 from darkdep.data.depmap import load_common_essential_symbols, summarize_depmap_genes
 from darkdep.data.fetch import fetch_manifest
+from darkdep.data.lineage_dataset import build_lineage_panel
 from darkdep.data.mapping import CanonicalGeneMapper, load_hgnc_protein_coding
 from darkdep.data.sequences import (
     load_uniprot_fasta,
@@ -329,6 +330,39 @@ def run_benchmark(
     combined.to_csv(results_dir / "benchmark_tdl_metrics.csv", index=False)
     console.print(f"Saved full metrics + 95% CIs to [green]{out_path}[/green]")
 
+@app.command("build-lineage-panel")
+def build_lineage_panel_cmd(
+    raw_dir: Annotated[
+        Path, typer.Option(help="Directory with raw DepMap files.")
+    ] = Path("data/raw"),
+    processed_dir: Annotated[
+        Path, typer.Option(help="Directory with processed parquet tables.")
+    ] = Path("data/processed"),
+    config: Annotated[
+        Path, typer.Option(help="Experiment config YAML.")
+    ] = Path("configs/experiment_default.yaml"),
+) -> None:
+    """Build the (gene x tumor_lineage) panel table for lineage-specific dual-encoder training."""
+    cfg = load_experiment_config(config)
+    hgnc_df = load_hgnc_protein_coding(raw_dir / "hgnc_complete_set.txt")
+    mapper = CanonicalGeneMapper(hgnc_df)
+
+    panel = build_lineage_panel(
+        dep_df=pd.read_csv(raw_dir / "CRISPRGeneDependency.csv", index_col=0),
+        eff_df=pd.read_csv(raw_dir / "CRISPRGeneEffect.csv", index_col=0),
+        model_df=pd.read_csv(raw_dir / "Model.csv"),
+        lineage_expr_df=pd.read_parquet(processed_dir / "lineage_expression.parquet"),
+        esm_paralogs_df=pd.read_parquet(processed_dir / "esm2_nearest_paralogs.parquet"),
+        canonical_genes_df=pd.read_parquet(processed_dir / "canonical_genes.parquet"),
+        mapper=mapper,
+        qc=cfg.depmap,
+    )
+    out_path = processed_dir / "lineage_panel.parquet"
+    panel.to_parquet(out_path, index=False)
+    console.print(
+        f"Wrote [green]{len(panel):,}[/green] (gene x lineage) rows across "
+        f"{panel['lineage'].nunique()} lineages -> {out_path}"
+    )
 
 if __name__ == "__main__":
     app()
