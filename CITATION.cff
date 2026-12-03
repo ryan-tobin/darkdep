@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+title: "darkdep: Annotation-free protein representations and paralog buffering for cancer gene dependency prediction in the dark proteome"
+version: 0.1.0
+date-released: "2026-12-03"
+license: "MIT"
+type: software
+repository-code: "https://github.com/ryan-tobin/darkdep"
+abstract: "Annotation-free protein representations and paralog buffering for cancer gene dependency prediction in the dark proteome. darkdep is an open-source, fully reproducible Python package for quantifying literature bias and homology leakage in cancer gene essentiality models, and for predicting pan-cancer and tumor-lineage-specific dependencies for understudied (Tdark) and unscreened human protein-coding genes using zero curated biological networks or pathway annotations."
+message: "If you use this software, please cite it as below."
+authors:
+  - given-names: Ryan
+    family-names: Tobin
+    orcid: "https://orcid.org/0009-0005-0116-3826"
+keywords:
+  - cancer gene dependency
+  - dark proteome
+  - Tdark
+  - protein language models
+  - ESM-2
+  - paralog buffering
+  - DepMap
+  - computational biology
