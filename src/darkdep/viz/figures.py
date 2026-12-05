@@ -213,7 +213,7 @@ def make_figure2_rigor_and_scaling(
     ax.bar(x + w / 2, inf_tdark, width=w, color="#D55E00", label="Tdark")
     ax.set_xticks(x, [m.replace("_", "\n") for m in models], fontsize=8.0)
     ax.set_ylabel("AUROC Inflation (Random − Homology 30%)")
-    ax.set_title("A. Homology Leakage (36.6% Shared)")
+    ax.set_title("A. Homology Leakage (37.1% Shared)")
     ax.legend()
 
     # Panel B: ESM-2 650M vs 3B scaling across TDLs (selective_only)

@@ -25,6 +25,7 @@ results/
 *.pt
 *.fasta
 *.fa 
+.DS_Store
 
 !configs/**
 !tests/fixtures/**
